@@ -151,6 +151,11 @@ function wo_ap_create_user_generated_client_id() {
 	);
 
 	if ( ! empty( $existing ) ) {
+		// Clients created by older versions were allowed the authorization code grant. Remove it.
+		if ( array() !== get_post_meta( $existing[0]->ID, 'grant_types', true ) ) {
+			update_post_meta( $existing[0]->ID, 'grant_types', array() );
+		}
+
 		return get_post_meta( $existing[0]->ID, 'client_id', true );
 	}
 
@@ -167,7 +172,9 @@ function wo_ap_create_user_generated_client_id() {
 		'meta_input'     => array(
 			'client_id'     => $client_id,
 			'client_secret' => $client_secret,
-			'grant_types'   => array( 'authorization_code' ),
+			// This client only labels the user's self generated token. It is never allowed to run an
+			// OAuth flow, so it has no grant types and no redirect URI.
+			'grant_types'   => array(),
 			'redirect_uri'  => '',
 			'user_id'       => $user_id,
 			'scope'         => 'basic',

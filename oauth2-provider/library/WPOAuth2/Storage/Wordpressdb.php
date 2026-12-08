@@ -63,26 +63,40 @@ class Wordpressdb implements
 	 * @return [type]                [description]
 	 */
 	public function checkClientCredentials( $client_id, $client_secret = null ) {
-		$client = new \WP_Query(
+
+		// Credentials must be non-empty strings. Anything else (arrays, null, numbers) is never valid.
+		if ( ! is_string( $client_id ) || '' === $client_id || ! is_string( $client_secret ) || '' === $client_secret ) {
+			return false;
+		}
+
+		$query   = new \WP_Query();
+		$clients = $query->query(
 			array(
 				'post_type'   => 'wo_client',
 				'post_status' => 'any',
 				'meta_query'  => array(
 					array(
-						'key'   => 'client_id',
-						'value' => $client_id,
-					),
-					array(
-						'key'   => 'client_secret',
-						'value' => $client_secret,
+						'key'     => 'client_id',
+						'value'   => $client_id,
+						'compare' => '=',
 					),
 				),
 			)
 		);
 
-		if ( $client->have_posts() ) {
-			// $client = $client->posts[0];
-			return true;
+		if ( ! $clients ) {
+			return false;
+		}
+
+		/*
+		 * The secret is compared in PHP, never in the database query, so the comparison can not be
+		 * dropped or loosened by the query builder and runs in constant time.
+		 */
+		foreach ( $clients as $client ) {
+			$stored_secret = get_post_meta( $client->ID, 'client_secret', true );
+			if ( is_string( $stored_secret ) && '' !== $stored_secret && hash_equals( $stored_secret, $client_secret ) ) {
+				return true;
+			}
 		}
 
 		return false;
@@ -96,6 +110,10 @@ class Wordpressdb implements
 	 * @return boolean            [description]
 	 */
 	public function isPublicClient( $client_id ) {
+		if ( ! is_string( $client_id ) || '' === $client_id ) {
+			return false;
+		}
+
 		$query   = new \WP_Query();
 		$clients = $query->query(
 			array(
@@ -128,6 +146,10 @@ class Wordpressdb implements
 	 * @return [type]            [description]
 	 */
 	public function getClientDetails( $client_id ) {
+		if ( ! is_string( $client_id ) || '' === $client_id ) {
+			return false;
+		}
+
 		$query   = new \WP_Query();
 		$clients = $query->query(
 			array(
@@ -173,7 +195,7 @@ class Wordpressdb implements
 		// * refresh_token
 		$details = $this->getClientDetails( $client_id );
 		if ( isset( $details['grant_types'] ) ) {
-			return in_array( $grant_type, $details['grant_types'] );
+			return is_array( $details['grant_types'] ) && in_array( $grant_type, $details['grant_types'], true );
 		}
 
 		return true;

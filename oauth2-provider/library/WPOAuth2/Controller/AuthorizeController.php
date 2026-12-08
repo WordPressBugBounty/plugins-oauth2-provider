@@ -160,13 +160,20 @@ class AuthorizeController implements AuthorizeControllerInterface {
 			return false;
 		}
 
-		$registered_redirect_uri = isset( $clientData['redirect_uri'] ) ? $clientData['redirect_uri'] : '';
+		$registered_redirect_uri = isset( $clientData['redirect_uri'] ) && is_string( $clientData['redirect_uri'] ) ? trim( $clientData['redirect_uri'] ) : '';
 
 		// Make sure a valid redirect_uri was supplied. If specified, it must match the clientData URI.
 		// @see http://tools.ietf.org/html/rfc6749#section-3.1.2
 		// @see http://tools.ietf.org/html/rfc6749#section-4.1.2.1
 		// @see http://tools.ietf.org/html/rfc6749#section-4.2.2.1
 		if ( $supplied_redirect_uri = $request->query( 'redirect_uri', $request->request( 'redirect_uri' ) ) ) {
+			// the redirect URI must be a single string value (not redirect_uri[]=...)
+			if ( ! is_string( $supplied_redirect_uri ) ) {
+				$response->setError( 400, 'invalid_uri', 'The redirect URI is invalid' );
+
+				return false;
+			}
+
 			// validate there is no fragment supplied
 			$parts = parse_url( $supplied_redirect_uri );
 			if ( isset( $parts['fragment'] ) && $parts['fragment'] ) {
@@ -175,7 +182,14 @@ class AuthorizeController implements AuthorizeControllerInterface {
 				return false;
 			}
 
-			// validate against the registered redirect uri(s) if available
+			/*
+			 * validate against the registered redirect uri(s) if available
+			 *
+			 * NOTE: A client with no registered redirect URI accepts any supplied redirect URI. Registering
+			 * one is strongly recommended and is planned to become a requirement in a future release.
+			 *
+			 * @see http://tools.ietf.org/html/rfc6749#section-3.1.2.2
+			 */
 			if ( $registered_redirect_uri && ! $this->validateRedirectUri( $supplied_redirect_uri, $registered_redirect_uri ) ) {
 				$response->setError( 400, 'redirect_uri_mismatch', 'The redirect URI provided is missing or does not match', '#section-3.1.2' );
 
@@ -356,13 +370,59 @@ class AuthorizeController implements AuthorizeControllerInterface {
 			} else {
 				// the input uri is validated against the registered uri using case-insensitive match of the initial string
 				// i.e. additional query parameters may be applied
-				if ( strcasecmp( substr( $inputUri, 0, strlen( $registered_uri ) ), $registered_uri ) === 0 ) {
+				if ( strcasecmp( substr( $inputUri, 0, strlen( $registered_uri ) ), $registered_uri ) === 0
+					&& $this->redirectUriOriginMatches( $inputUri, $registered_uri )
+				) {
 					return true;
 				}
 			}
 		}
 
 		return false;
+	}
+
+	/**
+	 * Check that two redirect URIs share the same scheme, user info and host (and port, if registered).
+	 *
+	 * A prefix match alone is not enough: with "https://app.example.com" registered, both
+	 * "https://app.example.com.evil.test/" and "https://app.example.com@evil.test/" start with the
+	 * registered value but point at a different host.
+	 *
+	 * @param string $inputUri      The redirect URI supplied in the request
+	 * @param string $registeredUri A single registered redirect URI
+	 *
+	 * @return bool
+	 */
+	protected function redirectUriOriginMatches( $inputUri, $registeredUri ) {
+		$input      = parse_url( $inputUri );
+		$registered = parse_url( $registeredUri );
+
+		if ( ! is_array( $input ) || ! is_array( $registered ) ) {
+			return false;
+		}
+
+		foreach ( array( 'scheme', 'host' ) as $part ) {
+			$a = isset( $input[ $part ] ) ? strtolower( $input[ $part ] ) : '';
+			$b = isset( $registered[ $part ] ) ? strtolower( $registered[ $part ] ) : '';
+			if ( $a !== $b ) {
+				return false;
+			}
+		}
+
+		foreach ( array( 'user', 'pass' ) as $part ) {
+			$a = isset( $input[ $part ] ) ? (string) $input[ $part ] : '';
+			$b = isset( $registered[ $part ] ) ? (string) $registered[ $part ] : '';
+			if ( $a !== $b ) {
+				return false;
+			}
+		}
+
+		// A URI registered without a port accepts any port on that host, as it always has.
+		if ( ! isset( $registered['port'] ) ) {
+			return true;
+		}
+
+		return isset( $input['port'] ) && (string) $input['port'] === (string) $registered['port'];
 	}
 
 	/**

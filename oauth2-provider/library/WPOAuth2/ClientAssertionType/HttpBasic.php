@@ -51,7 +51,24 @@ class HttpBasic implements ClientAssertionTypeInterface {
 			throw new \LogicException( 'the clientData array must have "client_id" set' );
 		}
 
-		if ( ! isset( $clientData['client_secret'] ) || $clientData['client_secret'] == '' ) {
+		/**
+		 * Client credentials must be plain strings. A JSON request body can deliver arrays, numbers or
+		 * booleans, and a non-string value must never reach the storage lookup (an empty array used to
+		 * skip the client secret comparison entirely).
+		 */
+		if ( ! is_string( $clientData['client_id'] ) || '' === $clientData['client_id'] ) {
+			$response->setError( 400, 'invalid_client', 'The client credentials are invalid' );
+
+			return false;
+		}
+
+		if ( isset( $clientData['client_secret'] ) && ! is_string( $clientData['client_secret'] ) ) {
+			$response->setError( 400, 'invalid_client', 'The client credentials are invalid' );
+
+			return false;
+		}
+
+		if ( ! isset( $clientData['client_secret'] ) || $clientData['client_secret'] === '' ) {
 
 			if ( ! $this->config['allow_public_clients'] ) {
 				$response->setError( 400, 'invalid_client', 'client credentials are required' );
